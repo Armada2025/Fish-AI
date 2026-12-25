@@ -26,7 +26,8 @@ import warnings
 import zipfile
 
 CACHE_DIR = os.path.join(os.path.expanduser("~"), ".netscan", "idrac")
-MAIN_CLASS = "com.avocent.idrac.kvm.Kvm"
+MAIN_CLASSES = ("com.avocent.idrac.kvm.Main", "com.avocent.idrac.kvm.Kvm")
+MAIN_CLASS = MAIN_CLASSES[0]
 
 # Slaar paa igjen de gamle algoritmene Java 8 har sperret, kun for denne ene prosessen.
 JAVA_SECURITY_OVERRIDE = (
@@ -147,9 +148,10 @@ def find_main_class(jar_path):
     m = re.search(r"^Main-Class:\s*(\S+)", manifest, re.M)
     if m and m.group(1) in classes:
         return m.group(1), classes
-    if MAIN_CLASS in classes:
-        return MAIN_CLASS, classes
-    kvm = [c for c in classes if c.split(".")[-1].lower() == "kvm"]
+    for known in MAIN_CLASSES:
+        if known in classes:
+            return known, classes
+    kvm = [c for c in classes if c.split(".")[-1].lower() in ("kvm", "main")]
     kvm.sort(key=lambda c: ("idrac" not in c.lower(), len(c)))
     return (kvm[0] if kvm else None), classes
 
