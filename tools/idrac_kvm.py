@@ -135,6 +135,25 @@ def download_viewer(host, port, workdir, force=False):
     return jar_path, libdir
 
 
+def find_main_class(jar_path):
+    """Finn hovedklassen i konsollprogrammet. Returnerer (klassenavn, kandidater)."""
+    with zipfile.ZipFile(jar_path) as zf:
+        names = zf.namelist()
+        manifest = ""
+        if "META-INF/MANIFEST.MF" in names:
+            manifest = zf.read("META-INF/MANIFEST.MF").decode("utf-8", errors="replace")
+    classes = [n[:-6].replace("/", ".") for n in names
+               if n.endswith(".class") and "$" not in n]
+    m = re.search(r"^Main-Class:\s*(\S+)", manifest, re.M)
+    if m and m.group(1) in classes:
+        return m.group(1), classes
+    if MAIN_CLASS in classes:
+        return MAIN_CLASS, classes
+    kvm = [c for c in classes if c.split(".")[-1].lower() == "kvm"]
+    kvm.sort(key=lambda c: ("idrac" not in c.lower(), len(c)))
+    return (kvm[0] if kvm else None), classes
+
+
 def find_java(explicit=None):
     candidates = []
     if explicit:
@@ -170,13 +189,14 @@ def java_version(java):
     return m.group(1) if m else ""
 
 
-def build_command(java, jar_path, libdir, override, host, user, password, kvm_port):
+def build_command(java, jar_path, libdir, override, host, user, password, kvm_port,
+                  main_class=MAIN_CLASS):
     return [
         java,
         "-Djava.security.properties=" + override,
         "-Djava.library.path=" + libdir,
         "-cp", jar_path,
-        MAIN_CLASS,
+        main_class,
         "ip=" + host,
         "kmport=%d" % kvm_port,
         "vport=%d" % kvm_port,
@@ -197,6 +217,7 @@ def main(argv=None):
     ap.add_argument("--port", type=int, default=443, help="webport (443)")
     ap.add_argument("--kvm-port", type=int, default=5900, help="konsollport (5900)")
     ap.add_argument("--java", help="sti til java/java.exe (Java 8)")
+    ap.add_argument("--main-class", help="hovedklasse i avctKVM.jar (finnes automatisk)")
     ap.add_argument("--check", action="store_true", help="bare test forbindelsen og avslutt")
     ap.add_argument("--refresh", action="store_true", help="hent konsollprogrammet paa nytt")
     args = ap.parse_args(argv)
@@ -226,6 +247,19 @@ def main(argv=None):
         return 2
     print("  OK: konsollprogrammet ligger i %s" % workdir)
 
+    main_class, classes = find_main_class(jar_path)
+    if args.main_class:
+        main_class = args.main_class
+    if not main_class:
+        print("Fant ingen hovedklasse i avctKVM.jar (%d klasser). Klasser med 'kvm' i navnet:"
+              % len(classes))
+        shown = [c for c in classes if "kvm" in c.lower()][:40] or classes[:40]
+        for c in shown:
+            print("   " + c)
+        print("Lim inn denne listen, eller prov --main-class <navn>.")
+        return 4
+    print("  Hovedklasse: %s (%d klasser i jar-filen)" % (main_class, len(classes)))
+
     java = find_java(args.java)
     if not java:
         print("Fant ikke Java. Installer Java 8 og kjor paa nytt:")
@@ -250,7 +284,7 @@ def main(argv=None):
         password = getpass.getpass("Passord for %s@%s: " % (args.user, args.host))
 
     cmd = build_command(java, jar_path, libdir, override, args.host,
-                        args.user, password, args.kvm_port)
+                        args.user, password, args.kvm_port, main_class)
     print("Starter fjernkonsollen. Lukk konsollvinduet for aa avslutte.")
     try:
         return subprocess.call(cmd, cwd=workdir)
